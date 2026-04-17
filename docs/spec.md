@@ -60,6 +60,14 @@ Behavior:
   - `--once` performs a bounded sync and exits.
   - Default (or `--follow`) stays connected and continues capturing messages.
 
+- `wacli listen` (non-interactive)
+  - Requires an existing authenticated session; never displays QR.
+  - Streams whatsmeow events as JSONL to stdout (one `{"t":"...","ts":"...","d":{...}}` object per line); status messages go to stderr.
+  - Does not persist to the `wacli.db` message store — it is a live pass-through.
+  - Event categories are opt-in via `--events` (default: `messages,receipts,connection`); `--events all` selects everything except `history`, which is always opt-in due to payload size.
+  - Filters: `--chat <JID>`, `--from <JID>`, `--exclude-self`. `--raw` emits the full whatsmeow event (nested protobuf, binary as base64) instead of the normalized shape.
+  - Holds the same exclusive store lock as `sync`, so the two cannot run concurrently against the same store.
+
 ### UX principle
 
 Only `wacli auth` is expected to show a QR code. `wacli sync` should be safe to run in scripts/daemons without surprising interactivity.
