@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/steipete/wacli/internal/daemon"
 	"github.com/steipete/wacli/internal/out"
-	"github.com/steipete/wacli/internal/store"
 )
 
 func newMessagesCmd(flags *rootFlags) *cobra.Command {
@@ -38,34 +38,14 @@ func newMessagesListCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, false, false)
+			backend, err := resolveBackend(ctx, flags, false, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			var after *time.Time
-			var before *time.Time
-			if afterStr != "" {
-				t, err := parseTime(afterStr)
-				if err != nil {
-					return err
-				}
-				after = &t
-			}
-			if beforeStr != "" {
-				t, err := parseTime(beforeStr)
-				if err != nil {
-					return err
-				}
-				before = &t
-			}
-
-			msgs, err := a.DB().ListMessages(store.ListMessagesParams{
-				ChatJID: chat,
-				Limit:   limit,
-				After:   after,
-				Before:  before,
+			msgs, fts, err := backend.MessagesList(ctx, daemon.MessagesListParams{
+				Chat: chat, Limit: limit, After: afterStr, Before: beforeStr,
 			})
 			if err != nil {
 				return err
@@ -74,7 +54,7 @@ func newMessagesListCmd(flags *rootFlags) *cobra.Command {
 			if flags.asJSON {
 				return out.WriteJSON(os.Stdout, map[string]any{
 					"messages": msgs,
-					"fts":      a.DB().HasFTS(),
+					"fts":      fts,
 				})
 			}
 
@@ -132,37 +112,15 @@ func newMessagesSearchCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, false, false)
+			backend, err := resolveBackend(ctx, flags, false, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			var after *time.Time
-			var before *time.Time
-			if afterStr != "" {
-				t, err := parseTime(afterStr)
-				if err != nil {
-					return err
-				}
-				after = &t
-			}
-			if beforeStr != "" {
-				t, err := parseTime(beforeStr)
-				if err != nil {
-					return err
-				}
-				before = &t
-			}
-
-			msgs, err := a.DB().SearchMessages(store.SearchMessagesParams{
-				Query:   args[0],
-				ChatJID: chat,
-				From:    from,
-				Limit:   limit,
-				After:   after,
-				Before:  before,
-				Type:    msgType,
+			msgs, fts, err := backend.MessagesSearch(ctx, daemon.MessagesSearchParams{
+				Query: args[0], Chat: chat, From: from, Limit: limit,
+				After: afterStr, Before: beforeStr, Type: msgType,
 			})
 			if err != nil {
 				return err
@@ -171,7 +129,7 @@ func newMessagesSearchCmd(flags *rootFlags) *cobra.Command {
 			if flags.asJSON {
 				return out.WriteJSON(os.Stdout, map[string]any{
 					"messages": msgs,
-					"fts":      a.DB().HasFTS(),
+					"fts":      fts,
 				})
 			}
 
@@ -202,7 +160,7 @@ func newMessagesSearchCmd(flags *rootFlags) *cobra.Command {
 				)
 			}
 			_ = w.Flush()
-			if !a.DB().HasFTS() {
+			if !fts {
 				fmt.Fprintln(os.Stderr, "Note: FTS5 not enabled; search is using LIKE (slow).")
 			}
 			return nil
@@ -233,13 +191,13 @@ func newMessagesShowCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, false, false)
+			backend, err := resolveBackend(ctx, flags, false, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			m, err := a.DB().GetMessage(chat, id)
+			m, err := backend.MessagesShow(ctx, chat, id)
 			if err != nil {
 				return err
 			}
@@ -289,13 +247,13 @@ func newMessagesContextCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, false, false)
+			backend, err := resolveBackend(ctx, flags, false, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			msgs, err := a.DB().MessageContext(chat, id, before, after)
+			msgs, err := backend.MessagesContext(ctx, chat, id, before, after)
 			if err != nil {
 				return err
 			}

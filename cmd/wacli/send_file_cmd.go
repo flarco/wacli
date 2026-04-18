@@ -7,7 +7,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/steipete/wacli/internal/out"
-	"github.com/steipete/wacli/internal/wa"
 )
 
 func newSendFileCmd(flags *rootFlags) *cobra.Command {
@@ -28,25 +27,13 @@ func newSendFileCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, true, false)
+			backend, err := resolveBackend(ctx, flags, true, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			if err := a.EnsureAuthed(); err != nil {
-				return err
-			}
-			if err := a.Connect(ctx, false, nil); err != nil {
-				return err
-			}
-
-			toJID, err := wa.ParseUserOrJID(to)
-			if err != nil {
-				return err
-			}
-
-			msgID, meta, err := sendFile(ctx, a, toJID, filePath, filename, caption, mimeOverride)
+			toJID, msgID, meta, err := backend.SendFile(ctx, to, filePath, filename, caption, mimeOverride)
 			if err != nil {
 				return err
 			}
@@ -54,12 +41,12 @@ func newSendFileCmd(flags *rootFlags) *cobra.Command {
 			if flags.asJSON {
 				return out.WriteJSON(os.Stdout, map[string]any{
 					"sent": true,
-					"to":   toJID.String(),
+					"to":   toJID,
 					"id":   msgID,
 					"file": meta,
 				})
 			}
-			fmt.Fprintf(os.Stdout, "Sent %s to %s (id %s)\n", meta["name"], toJID.String(), msgID)
+			fmt.Fprintf(os.Stdout, "Sent %s to %s (id %s)\n", meta["name"], toJID, msgID)
 			return nil
 		},
 	}

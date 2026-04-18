@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"text/tabwriter"
-	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/steipete/wacli/internal/out"
@@ -19,35 +18,21 @@ func newGroupsRefreshCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, true, false)
+			backend, err := resolveBackend(ctx, flags, true, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			if err := a.EnsureAuthed(); err != nil {
-				return err
-			}
-			if err := a.Connect(ctx, false, nil); err != nil {
-				return err
-			}
-
-			gs, err := a.WA().GetJoinedGroups(ctx)
+			n, err := backend.GroupsRefresh(ctx)
 			if err != nil {
 				return err
-			}
-			for _, g := range gs {
-				if g == nil {
-					continue
-				}
-				_ = persistGroupInfo(a.DB(), g)
-				_ = a.DB().UpsertChat(g.JID.String(), "group", g.GroupName.Name, time.Now())
 			}
 
 			if flags.asJSON {
-				return out.WriteJSON(os.Stdout, map[string]any{"groups": len(gs)})
+				return out.WriteJSON(os.Stdout, map[string]any{"groups": n})
 			}
-			fmt.Fprintf(os.Stdout, "Imported %d groups.\n", len(gs))
+			fmt.Fprintf(os.Stdout, "Imported %d groups.\n", n)
 			return nil
 		},
 	}
@@ -64,13 +49,13 @@ func newGroupsListCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, false, false)
+			backend, err := resolveBackend(ctx, flags, false, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			gs, err := a.DB().ListGroups(query, limit)
+			gs, err := backend.GroupsList(ctx, query, limit)
 			if err != nil {
 				return err
 			}

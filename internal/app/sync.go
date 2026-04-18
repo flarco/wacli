@@ -39,26 +39,24 @@ type SyncResult struct {
 	MessagesStored int64
 }
 
-func (a *App) Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
-	if opts.Mode == "" {
-		opts.Mode = SyncModeFollow
-	}
-	if (opts.Mode == SyncModeBootstrap || opts.Mode == SyncModeOnce) && opts.IdleExit <= 0 {
-		opts.IdleExit = 30 * time.Second
-	}
+// SyncHandlerOptions configures the reusable persist handler installed by
+// Sync and (optionally) by Listen.
+type SyncHandlerOptions struct {
+	DownloadMedia bool
+	// EmitProgress controls whether the handler writes "Synced N..." lines to stderr.
+	EmitProgress bool
+}
 
-	if err := a.OpenWA(); err != nil {
-		return SyncResult{}, err
-	}
-
-	var messagesStored atomic.Int64
-	lastEvent := atomic.Int64{}
-	lastEvent.Store(time.Now().UTC().UnixNano())
-
-	disconnected := make(chan struct{}, 1)
-
-	var stopMedia func()
+// installSyncHandler installs the event handler that persists messages to the
+// DB and optionally schedules media downloads. It is used by both Sync() and
+// Listen() so that `wacli listen` transparently takes over the sync role.
+//
+// The returned teardown removes the event handler and (if media jobs were
+// started) stops the media workers.
+func (a *App) installSyncHandler(ctx context.Context, opts SyncHandlerOptions, messagesStored, lastEvent *atomic.Int64, disconnected chan<- struct{}) (teardown func(), enqueueMediaFn func(chatJID, msgID string)) {
 	var mediaJobs chan mediaJob
+	var stopMedia func()
+
 	enqueueMedia := func(chatJID, msgID string) {}
 	if opts.DownloadMedia {
 		mediaJobs = make(chan mediaJob, 512)
@@ -81,14 +79,14 @@ func (a *App) Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 	}
 
 	handlerID := a.wa.AddEventHandler(func(evt interface{}) {
-		// Recover from panics so unexpected message structures do not
-		// crash the entire process (#52).
 		defer func() {
 			if r := recover(); r != nil {
 				fmt.Fprintf(os.Stderr, "\nevent handler panic (recovered): %v\n", r)
 			}
 		}()
-		lastEvent.Store(time.Now().UTC().UnixNano())
+		if lastEvent != nil {
+			lastEvent.Store(time.Now().UTC().UnixNano())
+		}
 
 		switch v := evt.(type) {
 		case *events.Message:
@@ -104,24 +102,32 @@ func (a *App) Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 				}
 			}
 			if err := a.storeParsedMessage(ctx, pm); err == nil {
-				messagesStored.Add(1)
+				if messagesStored != nil {
+					messagesStored.Add(1)
+				}
 			}
 			if opts.DownloadMedia && pm.Media != nil && pm.ID != "" {
 				enqueueMedia(pm.Chat.String(), pm.ID)
 			}
-			if messagesStored.Load()%25 == 0 {
+			if opts.EmitProgress && messagesStored != nil && messagesStored.Load()%25 == 0 {
 				fmt.Fprintf(os.Stderr, "\rSynced %d messages...", messagesStored.Load())
 			}
 		case *events.HistorySync:
-			fmt.Fprintf(os.Stderr, "\nProcessing history sync (%d conversations)...\n", len(v.Data.Conversations))
+			if opts.EmitProgress {
+				fmt.Fprintf(os.Stderr, "\nProcessing history sync (%d conversations)...\n", len(v.Data.Conversations))
+			}
 			for _, conv := range v.Data.Conversations {
-				lastEvent.Store(time.Now().UTC().UnixNano())
+				if lastEvent != nil {
+					lastEvent.Store(time.Now().UTC().UnixNano())
+				}
 				chatID := strings.TrimSpace(conv.GetID())
 				if chatID == "" {
 					continue
 				}
 				for _, m := range conv.Messages {
-					lastEvent.Store(time.Now().UTC().UnixNano())
+					if lastEvent != nil {
+						lastEvent.Store(time.Now().UTC().UnixNano())
+					}
 					if m.Message == nil {
 						continue
 					}
@@ -130,37 +136,82 @@ func (a *App) Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 						continue
 					}
 					if err := a.storeParsedMessage(ctx, pm); err == nil {
-						messagesStored.Add(1)
+						if messagesStored != nil {
+							messagesStored.Add(1)
+						}
 					}
 					if opts.DownloadMedia && pm.Media != nil && pm.ID != "" {
 						enqueueMedia(pm.Chat.String(), pm.ID)
 					}
 				}
 			}
-			fmt.Fprintf(os.Stderr, "\rSynced %d messages...", messagesStored.Load())
+			if opts.EmitProgress && messagesStored != nil {
+				fmt.Fprintf(os.Stderr, "\rSynced %d messages...", messagesStored.Load())
+			}
 		case *events.Connected:
-			fmt.Fprintln(os.Stderr, "\nConnected.")
+			if opts.EmitProgress {
+				fmt.Fprintln(os.Stderr, "\nConnected.")
+			}
 		case *events.Disconnected:
-			fmt.Fprintln(os.Stderr, "\nDisconnected.")
-			select {
-			case disconnected <- struct{}{}:
-			default:
+			if opts.EmitProgress {
+				fmt.Fprintln(os.Stderr, "\nDisconnected.")
+			}
+			if disconnected != nil {
+				select {
+				case disconnected <- struct{}{}:
+				default:
+				}
 			}
 		}
 	})
-	defer a.wa.RemoveEventHandler(handlerID)
-
-	if err := a.Connect(ctx, opts.AllowQR, opts.OnQRCode); err != nil {
-		return SyncResult{}, err
-	}
 
 	if opts.DownloadMedia {
 		var err error
 		stopMedia, err = a.runMediaWorkers(ctx, mediaJobs, 4)
 		if err != nil {
-			return SyncResult{}, err
+			// If workers failed to start, continue without media — the handler
+			// will still enqueue jobs to a buffered channel but nothing drains
+			// them. Surface the error via stderr.
+			fmt.Fprintf(os.Stderr, "media worker start failed: %v\n", err)
+			stopMedia = nil
 		}
-		defer stopMedia()
+	}
+
+	teardown = func() {
+		a.wa.RemoveEventHandler(handlerID)
+		if stopMedia != nil {
+			stopMedia()
+		}
+	}
+	return teardown, enqueueMedia
+}
+
+func (a *App) Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
+	if opts.Mode == "" {
+		opts.Mode = SyncModeFollow
+	}
+	if (opts.Mode == SyncModeBootstrap || opts.Mode == SyncModeOnce) && opts.IdleExit <= 0 {
+		opts.IdleExit = 30 * time.Second
+	}
+
+	if err := a.OpenWA(); err != nil {
+		return SyncResult{}, err
+	}
+
+	var messagesStored atomic.Int64
+	var lastEvent atomic.Int64
+	lastEvent.Store(time.Now().UTC().UnixNano())
+
+	disconnected := make(chan struct{}, 1)
+
+	teardown, _ := a.installSyncHandler(ctx, SyncHandlerOptions{
+		DownloadMedia: opts.DownloadMedia,
+		EmitProgress:  true,
+	}, &messagesStored, &lastEvent, disconnected)
+	defer teardown()
+
+	if err := a.Connect(ctx, opts.AllowQR, opts.OnQRCode); err != nil {
+		return SyncResult{}, err
 	}
 
 	// Optional: bootstrap imports (helps contacts/groups management without waiting for events).

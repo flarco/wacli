@@ -9,6 +9,7 @@ import (
 	"github.com/mdp/qrterminal/v3"
 	"github.com/spf13/cobra"
 	appPkg "github.com/steipete/wacli/internal/app"
+	"github.com/steipete/wacli/internal/daemon"
 	"github.com/steipete/wacli/internal/out"
 )
 
@@ -21,6 +22,13 @@ func newAuthCmd(flags *rootFlags) *cobra.Command {
 		Use:   "auth",
 		Short: "Authenticate with WhatsApp (QR) and bootstrap sync",
 		RunE: func(cmd *cobra.Command, args []string) error {
+			// Interactive auth cannot run while the daemon holds the lock —
+			// the user must stop `wacli listen` first.
+			if daemonRunning(flags) {
+				pid, _ := daemon.ReadPIDVersion(resolveStoreDir(flags))
+				return fmt.Errorf("wacli listen is already running (pid %d) — stop it before running auth", pid)
+			}
+
 			ctx, stop := signalContext()
 			defer stop()
 
@@ -83,16 +91,16 @@ func newAuthStatusCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, false, true)
+			backend, err := resolveBackend(ctx, flags, false, true)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			if err := a.OpenWA(); err != nil {
+			authed, err := backend.AuthStatus(ctx)
+			if err != nil {
 				return err
 			}
-			authed := a.WA().IsAuthed()
 
 			if flags.asJSON {
 				return out.WriteJSON(os.Stdout, map[string]any{
@@ -117,19 +125,13 @@ func newAuthLogoutCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, true, true)
+			backend, err := resolveBackend(ctx, flags, true, true)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			if err := a.EnsureAuthed(); err != nil {
-				return err
-			}
-			if err := a.Connect(ctx, false, nil); err != nil {
-				return err
-			}
-			if err := a.WA().Logout(ctx); err != nil {
+			if err := backend.AuthLogout(ctx); err != nil {
 				return err
 			}
 

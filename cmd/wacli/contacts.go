@@ -34,13 +34,13 @@ func newContactsSearchCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, false, false)
+			backend, err := resolveBackend(ctx, flags, false, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			cs, err := a.DB().SearchContacts(args[0], limit)
+			cs, err := backend.ContactsSearch(ctx, args[0], limit)
 			if err != nil {
 				return err
 			}
@@ -79,13 +79,13 @@ func newContactsShowCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, false, false)
+			backend, err := resolveBackend(ctx, flags, false, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			c, err := a.DB().GetContact(jid)
+			c, err := backend.ContactsShow(ctx, jid)
 			if err != nil {
 				return err
 			}
@@ -122,31 +122,15 @@ func newContactsRefreshCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, true, true)
+			backend, err := resolveBackend(ctx, flags, true, true)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			if err := a.OpenWA(); err != nil {
-				return err
-			}
-			cs, err := a.WA().GetAllContacts(ctx)
+			count, err := backend.ContactsRefresh(ctx)
 			if err != nil {
 				return err
-			}
-
-			var count int
-			for jid, info := range cs {
-				_ = a.DB().UpsertContact(
-					jid.String(),
-					jid.User,
-					info.PushName,
-					info.FullName,
-					info.FirstName,
-					info.BusinessName,
-				)
-				count++
 			}
 
 			if flags.asJSON {
@@ -175,12 +159,12 @@ func newContactsAliasCmd(flags *rootFlags) *cobra.Command {
 			}
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
-			a, lk, err := newApp(ctx, flags, false, false)
+			backend, err := resolveBackend(ctx, flags, false, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
-			if err := a.DB().SetAlias(jid, alias); err != nil {
+			defer backend.Close()
+			if err := backend.ContactsAliasSet(ctx, jid, alias); err != nil {
 				return err
 			}
 			if flags.asJSON {
@@ -200,12 +184,12 @@ func newContactsAliasCmd(flags *rootFlags) *cobra.Command {
 			}
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
-			a, lk, err := newApp(ctx, flags, false, false)
+			backend, err := resolveBackend(ctx, flags, false, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
-			if err := a.DB().RemoveAlias(jid); err != nil {
+			defer backend.Close()
+			if err := backend.ContactsAliasRemove(ctx, jid); err != nil {
 				return err
 			}
 			if flags.asJSON {
@@ -237,12 +221,12 @@ func newContactsTagsCmd(flags *rootFlags) *cobra.Command {
 			}
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
-			a, lk, err := newApp(ctx, flags, false, false)
+			backend, err := resolveBackend(ctx, flags, false, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
-			if err := a.DB().AddTag(jid, tag); err != nil {
+			defer backend.Close()
+			if err := backend.ContactsTagAdd(ctx, jid, tag); err != nil {
 				return err
 			}
 			if flags.asJSON {
@@ -263,12 +247,12 @@ func newContactsTagsCmd(flags *rootFlags) *cobra.Command {
 			}
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
-			a, lk, err := newApp(ctx, flags, false, false)
+			backend, err := resolveBackend(ctx, flags, false, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
-			if err := a.DB().RemoveTag(jid, tag); err != nil {
+			defer backend.Close()
+			if err := backend.ContactsTagRemove(ctx, jid, tag); err != nil {
 				return err
 			}
 			if flags.asJSON {

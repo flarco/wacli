@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/steipete/wacli/internal/wa"
@@ -33,6 +34,13 @@ type ListenOptions struct {
 	MaxReconnect time.Duration
 	// Out is where JSONL lines are written (defaults to os.Stdout).
 	Out io.Writer
+	// PersistToDB, when true, also installs the sync-style event handler so
+	// Listen persists messages to the local DB and optionally downloads media
+	// (same path Sync uses). This turns `wacli listen` into a daemon that
+	// owns both the live event stream and the sync write path.
+	PersistToDB bool
+	// DownloadMedia enables background media downloads when PersistToDB is on.
+	DownloadMedia bool
 }
 
 // Listen runs a live event stream until ctx is cancelled. Events are filtered by the
@@ -110,6 +118,18 @@ func (a *App) Listen(ctx context.Context, opts ListenOptions) error {
 	})
 	defer a.wa.RemoveEventHandler(handlerID)
 
+	// Install the sync-style persist handler alongside the JSONL dispatcher
+	// so that running `wacli listen` also populates the local DB — taking over
+	// the sync role for the lifetime of this process.
+	if opts.PersistToDB {
+		var messagesStored atomic.Int64
+		teardown, _ := a.installSyncHandler(ctx, SyncHandlerOptions{
+			DownloadMedia: opts.DownloadMedia,
+			EmitProgress:  false,
+		}, &messagesStored, nil, nil)
+		defer teardown()
+	}
+
 	if err := a.Connect(ctx, false, nil); err != nil {
 		return err
 	}
@@ -163,12 +183,12 @@ func classifyEvent(ctx context.Context, a *App, evt interface{}) (string, string
 		chat := v.Info.Chat.String()
 		sender := v.Info.Sender.String()
 		return "undecryptable_message", "messages", chat, sender, v.Info.IsFromMe, map[string]any{
-			"id":          v.Info.ID,
-			"chat":        chat,
-			"sender":      sender,
-			"timestamp":   v.Info.Timestamp.UTC().Format(time.RFC3339Nano),
-			"from_me":     v.Info.IsFromMe,
-			"is_unavailable": v.IsUnavailable,
+			"id":                v.Info.ID,
+			"chat":              chat,
+			"sender":            sender,
+			"timestamp":         v.Info.Timestamp.UTC().Format(time.RFC3339Nano),
+			"from_me":           v.Info.IsFromMe,
+			"is_unavailable":    v.IsUnavailable,
 			"decrypt_fail_mode": string(v.DecryptFailMode),
 		}
 
@@ -232,8 +252,8 @@ func classifyEvent(ctx context.Context, a *App, evt interface{}) (string, string
 		}
 	case *events.KeepAliveTimeout:
 		return "keepalive_timeout", "connection", "", "", false, map[string]any{
-			"error_count":   v.ErrorCount,
-			"last_success":  v.LastSuccess.UTC().Format(time.RFC3339Nano),
+			"error_count":  v.ErrorCount,
+			"last_success": v.LastSuccess.UTC().Format(time.RFC3339Nano),
 		}
 	case *events.KeepAliveRestored:
 		return "keepalive_restored", "connection", "", "", false, map[string]any{}
@@ -346,9 +366,9 @@ func classifyEvent(ctx context.Context, a *App, evt interface{}) (string, string
 	case *events.PushName:
 		jid := v.JID.String()
 		return "push_name", "appstate", jid, jid, false, map[string]any{
-			"jid":      jid,
-			"old":      v.OldPushName,
-			"new":      v.NewPushName,
+			"jid": jid,
+			"old": v.OldPushName,
+			"new": v.NewPushName,
 		}
 	case *events.BusinessName:
 		jid := v.JID.String()
@@ -496,15 +516,15 @@ func normalizeMessage(ctx context.Context, a *App, pm wa.ParsedMessage) map[stri
 	chatName := a.wa.ResolveChatName(ctx, pm.Chat, pm.PushName)
 
 	out := map[string]any{
-		"id":         pm.ID,
-		"chat":       chatJID,
-		"chat_name":  chatName,
-		"chat_kind":  chatKind(pm.Chat),
-		"sender":     pm.SenderJID,
-		"push_name":  pm.PushName,
-		"timestamp":  pm.Timestamp.UTC().Format(time.RFC3339Nano),
-		"from_me":    pm.FromMe,
-		"text":       pm.Text,
+		"id":        pm.ID,
+		"chat":      chatJID,
+		"chat_name": chatName,
+		"chat_kind": chatKind(pm.Chat),
+		"sender":    pm.SenderJID,
+		"push_name": pm.PushName,
+		"timestamp": pm.Timestamp.UTC().Format(time.RFC3339Nano),
+		"from_me":   pm.FromMe,
+		"text":      pm.Text,
 	}
 	if pm.ReplyToID != "" {
 		out["reply_to_id"] = pm.ReplyToID

@@ -8,7 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/steipete/wacli/internal/out"
-	"go.mau.fi/whatsmeow/types"
 )
 
 func newGroupsInviteCmd(flags *rootFlags) *cobra.Command {
@@ -42,28 +41,18 @@ func newGroupsInviteLinkGetCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, true, false)
+			backend, err := resolveBackend(ctx, flags, true, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			if err := a.EnsureAuthed(); err != nil {
-				return err
-			}
-			if err := a.Connect(ctx, false, nil); err != nil {
-				return err
-			}
-			gjid, err := types.ParseJID(jidStr)
-			if err != nil {
-				return err
-			}
-			link, err := a.WA().GetGroupInviteLink(ctx, gjid, false)
+			link, err := backend.GroupsInviteGet(ctx, jidStr)
 			if err != nil {
 				return err
 			}
 			if flags.asJSON {
-				return out.WriteJSON(os.Stdout, map[string]any{"jid": gjid.String(), "link": link})
+				return out.WriteJSON(os.Stdout, map[string]any{"jid": jidStr, "link": link})
 			}
 			fmt.Fprintln(os.Stdout, link)
 			return nil
@@ -85,28 +74,18 @@ func newGroupsInviteLinkRevokeCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, true, false)
+			backend, err := resolveBackend(ctx, flags, true, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			if err := a.EnsureAuthed(); err != nil {
-				return err
-			}
-			if err := a.Connect(ctx, false, nil); err != nil {
-				return err
-			}
-			gjid, err := types.ParseJID(jidStr)
-			if err != nil {
-				return err
-			}
-			link, err := a.WA().GetGroupInviteLink(ctx, gjid, true)
+			link, err := backend.GroupsInviteRevoke(ctx, jidStr)
 			if err != nil {
 				return err
 			}
 			if flags.asJSON {
-				return out.WriteJSON(os.Stdout, map[string]any{"jid": gjid.String(), "link": link, "revoked": true})
+				return out.WriteJSON(os.Stdout, map[string]any{"jid": jidStr, "link": link, "revoked": true})
 			}
 			fmt.Fprintln(os.Stdout, link)
 			return nil
@@ -128,24 +107,15 @@ func newGroupsJoinCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, true, false)
+			backend, err := resolveBackend(ctx, flags, true, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			if err := a.EnsureAuthed(); err != nil {
-				return err
-			}
-			if err := a.Connect(ctx, false, nil); err != nil {
-				return err
-			}
-			jid, err := a.WA().JoinGroupWithLink(ctx, code)
+			jid, err := backend.GroupsJoin(ctx, code)
 			if err != nil {
 				return err
-			}
-			if info, err := a.WA().GetGroupInfo(ctx, jid); err == nil && info != nil {
-				_ = persistGroupInfo(a.DB(), info)
 			}
 			if flags.asJSON {
 				return out.WriteJSON(os.Stdout, map[string]any{"jid": jid.String(), "joined": true})

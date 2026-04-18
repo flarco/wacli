@@ -2,8 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"time"
@@ -11,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/steipete/wacli/internal/app"
 	"github.com/steipete/wacli/internal/config"
+	"github.com/steipete/wacli/internal/daemon"
 	"github.com/steipete/wacli/internal/lock"
 	"github.com/steipete/wacli/internal/out"
 )
@@ -107,12 +106,38 @@ func closeApp(a *app.App, lk *lock.Lock) {
 	}
 }
 
-func wrapErr(err error, msg string) error {
-	if err == nil {
-		return nil
+// resolveStoreDir mirrors the storeDir resolution used by newApp so the client
+// layer can find the daemon socket without opening the App.
+func resolveStoreDir(flags *rootFlags) string {
+	storeDir := flags.storeDir
+	if storeDir == "" {
+		storeDir = config.DefaultStoreDir()
 	}
-	if errors.Is(err, context.Canceled) {
-		return err
+	storeDir, _ = filepath.Abs(storeDir)
+	return storeDir
+}
+
+// resolveBackend returns a Backend for the current command. If a daemon is
+// running for the target store, the daemon-forwarding RPC backend is used;
+// otherwise a local backend (which takes the store flock when needLock is
+// true) is returned.
+func resolveBackend(ctx context.Context, flags *rootFlags, needLock, allowUnauthed bool) (daemon.Backend, error) {
+	storeDir := resolveStoreDir(flags)
+
+	if err := daemon.Probe(storeDir); err == nil {
+		return daemon.NewRPCBackend(daemon.NewClient(storeDir, version)), nil
 	}
-	return fmt.Errorf("%s: %w", msg, err)
+
+	a, lk, err := newApp(ctx, flags, needLock, allowUnauthed)
+	if err != nil {
+		return nil, err
+	}
+	return daemon.NewLocalBackend(a, lk), nil
+}
+
+// daemonRunning reports whether a daemon is currently listening on the store
+// socket. Used by commands that refuse to run while `wacli listen` is active
+// (interactive auth, a second listen).
+func daemonRunning(flags *rootFlags) bool {
+	return daemon.Probe(resolveStoreDir(flags)) == nil
 }

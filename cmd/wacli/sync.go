@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 	appPkg "github.com/steipete/wacli/internal/app"
+	"github.com/steipete/wacli/internal/daemon"
 	"github.com/steipete/wacli/internal/out"
 )
 
@@ -26,16 +27,6 @@ func newSyncCmd(flags *rootFlags) *cobra.Command {
 			ctx, stop := signalContext()
 			defer stop()
 
-			a, lk, err := newApp(ctx, flags, true, false)
-			if err != nil {
-				return err
-			}
-			defer closeApp(a, lk)
-
-			if err := a.EnsureAuthed(); err != nil {
-				return err
-			}
-
 			mode := appPkg.SyncModeFollow
 			if once {
 				mode = appPkg.SyncModeOnce
@@ -45,14 +36,21 @@ func newSyncCmd(flags *rootFlags) *cobra.Command {
 				mode = appPkg.SyncModeOnce
 			}
 
-			res, err := a.Sync(ctx, appPkg.SyncOptions{
-				Mode:            mode,
-				AllowQR:         false,
+			backend, err := resolveBackend(ctx, flags, true, false)
+			if err != nil {
+				return err
+			}
+			defer backend.Close()
+
+			res, err := backend.SyncRun(ctx, daemon.SyncRunParams{
+				Mode:            string(mode),
+				IdleExit:        idleExit,
+				MaxReconnect:    maxReconnect,
 				DownloadMedia:   downloadMedia,
 				RefreshContacts: refreshContacts,
 				RefreshGroups:   refreshGroups,
-				IdleExit:        idleExit,
-				MaxReconnect:    maxReconnect,
+			}, func(f daemon.StreamFrame) {
+				fmt.Fprintf(os.Stderr, "%s\n", string(f.Data))
 			})
 			if err != nil {
 				return err
@@ -60,7 +58,7 @@ func newSyncCmd(flags *rootFlags) *cobra.Command {
 
 			if flags.asJSON {
 				return out.WriteJSON(os.Stdout, map[string]any{
-					"synced":          true,
+					"synced":          res.Synced,
 					"messages_stored": res.MessagesStored,
 				})
 			}

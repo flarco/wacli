@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/steipete/wacli/internal/app"
+	"github.com/steipete/wacli/internal/daemon"
 	"github.com/steipete/wacli/internal/out"
 )
 
@@ -37,18 +37,16 @@ func newHistoryBackfillCmd(flags *rootFlags) *cobra.Command {
 			ctx, stop := signalContext()
 			defer stop()
 
-			a, lk, err := newApp(ctx, flags, true, false)
+			backend, err := resolveBackend(ctx, flags, true, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			res, err := a.BackfillHistory(ctx, app.BackfillOptions{
-				ChatJID:        chat,
-				Count:          count,
-				Requests:       requests,
-				WaitPerRequest: wait,
-				IdleExit:       idleExit,
+			res, err := backend.HistoryBackfill(ctx, daemon.HistoryBackfillParams{
+				Chat: chat, Count: count, Requests: requests, Wait: wait, IdleExit: idleExit,
+			}, func(f daemon.StreamFrame) {
+				fmt.Fprintf(os.Stderr, "%s\n", string(f.Data))
 			})
 			if err != nil {
 				return err

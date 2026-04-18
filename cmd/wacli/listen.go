@@ -2,12 +2,14 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
 	appPkg "github.com/steipete/wacli/internal/app"
+	"github.com/steipete/wacli/internal/daemon"
 )
 
 // allCategories lists every category except "history", which is opt-in due to payload size.
@@ -61,6 +63,11 @@ Event categories: ` + strings.Join(allCategories, ", ") + `, history, all
 				return err
 			}
 
+			if daemonRunning(flags) {
+				pid, _ := daemon.ReadPIDVersion(resolveStoreDir(flags))
+				return fmt.Errorf("wacli listen is already running (pid %d) — stop it first", pid)
+			}
+
 			ctx, stop := signalContext()
 			defer stop()
 
@@ -74,13 +81,26 @@ Event categories: ` + strings.Join(allCategories, ", ") + `, history, all
 				return err
 			}
 
+			srv, err := daemon.NewServer(a, a.StoreDir(), version)
+			if err != nil {
+				return err
+			}
+			defer srv.Close()
+			go func() {
+				if err := srv.Serve(ctx); err != nil {
+					fmt.Fprintf(os.Stderr, "daemon server error: %v\n", err)
+				}
+			}()
+
 			return a.Listen(ctx, appPkg.ListenOptions{
-				Categories:   categories,
-				ChatFilter:   strings.TrimSpace(chatFilter),
-				FromFilter:   strings.TrimSpace(fromFilter),
-				ExcludeSelf:  excludeSelf,
-				Raw:          raw,
-				MaxReconnect: maxReconnect,
+				Categories:    categories,
+				ChatFilter:    strings.TrimSpace(chatFilter),
+				FromFilter:    strings.TrimSpace(fromFilter),
+				ExcludeSelf:   excludeSelf,
+				Raw:           raw,
+				MaxReconnect:  maxReconnect,
+				PersistToDB:   true,
+				DownloadMedia: false,
 			})
 		},
 	}

@@ -9,7 +9,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/steipete/wacli/internal/out"
-	"go.mau.fi/whatsmeow/types"
 )
 
 func newGroupsInfoCmd(flags *rootFlags) *cobra.Command {
@@ -24,29 +23,15 @@ func newGroupsInfoCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, true, false)
+			backend, err := resolveBackend(ctx, flags, true, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			if err := a.EnsureAuthed(); err != nil {
-				return err
-			}
-			if err := a.Connect(ctx, false, nil); err != nil {
-				return err
-			}
-
-			gjid, err := types.ParseJID(jidStr)
+			info, err := backend.GroupsInfo(ctx, jidStr)
 			if err != nil {
 				return err
-			}
-			info, err := a.WA().GetGroupInfo(ctx, gjid)
-			if err != nil {
-				return err
-			}
-			if info != nil {
-				_ = persistGroupInfo(a.DB(), info)
 			}
 
 			if flags.asJSON {
@@ -80,31 +65,17 @@ func newGroupsRenameCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, true, false)
+			backend, err := resolveBackend(ctx, flags, true, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			if err := a.EnsureAuthed(); err != nil {
+			if err := backend.GroupsRename(ctx, jidStr, name); err != nil {
 				return err
-			}
-			if err := a.Connect(ctx, false, nil); err != nil {
-				return err
-			}
-
-			gjid, err := types.ParseJID(jidStr)
-			if err != nil {
-				return err
-			}
-			if err := a.WA().SetGroupName(ctx, gjid, name); err != nil {
-				return err
-			}
-			if info, err := a.WA().GetGroupInfo(ctx, gjid); err == nil && info != nil {
-				_ = persistGroupInfo(a.DB(), info)
 			}
 			if flags.asJSON {
-				return out.WriteJSON(os.Stdout, map[string]any{"jid": gjid.String(), "name": name})
+				return out.WriteJSON(os.Stdout, map[string]any{"jid": jidStr, "name": name})
 			}
 			fmt.Fprintln(os.Stdout, "OK")
 			return nil
@@ -127,27 +98,17 @@ func newGroupsLeaveCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, true, false)
+			backend, err := resolveBackend(ctx, flags, true, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			if err := a.EnsureAuthed(); err != nil {
-				return err
-			}
-			if err := a.Connect(ctx, false, nil); err != nil {
-				return err
-			}
-			gjid, err := types.ParseJID(jidStr)
-			if err != nil {
-				return err
-			}
-			if err := a.WA().LeaveGroup(ctx, gjid); err != nil {
+			if err := backend.GroupsLeave(ctx, jidStr); err != nil {
 				return err
 			}
 			if flags.asJSON {
-				return out.WriteJSON(os.Stdout, map[string]any{"jid": gjid.String(), "left": true})
+				return out.WriteJSON(os.Stdout, map[string]any{"jid": jidStr, "left": true})
 			}
 			fmt.Fprintln(os.Stdout, "OK")
 			return nil

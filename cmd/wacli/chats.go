@@ -31,13 +31,13 @@ func newChatsListCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, false, false)
+			backend, err := resolveBackend(ctx, flags, false, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			chats, err := a.DB().ListChats(query, limit)
+			chats, err := backend.ChatsList(ctx, query, limit)
 			if err != nil {
 				return err
 			}
@@ -75,13 +75,13 @@ func newChatsShowCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, false, false)
+			backend, err := resolveBackend(ctx, flags, false, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			c, err := a.DB().GetChat(jid)
+			c, err := backend.ChatsShow(ctx, jid)
 			if err != nil {
 				return err
 			}

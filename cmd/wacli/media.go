@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/steipete/wacli/internal/out"
@@ -35,54 +34,31 @@ func newMediaDownloadCmd(flags *rootFlags) *cobra.Command {
 			ctx, cancel := withTimeout(context.Background(), flags)
 			defer cancel()
 
-			a, lk, err := newApp(ctx, flags, true, false)
+			backend, err := resolveBackend(ctx, flags, true, false)
 			if err != nil {
 				return err
 			}
-			defer closeApp(a, lk)
+			defer backend.Close()
 
-			if err := a.EnsureAuthed(); err != nil {
-				return err
-			}
-
-			info, err := a.DB().GetMediaDownloadInfo(chat, id)
+			res, err := backend.MediaDownload(ctx, chat, id, outputPath)
 			if err != nil {
 				return err
 			}
-			if info.MediaType == "" || info.DirectPath == "" || len(info.MediaKey) == 0 {
-				return fmt.Errorf("message has no downloadable media metadata (run `wacli sync` first)")
-			}
-
-			target, err := a.ResolveMediaOutputPath(info, outputPath)
-			if err != nil {
-				return err
-			}
-
-			if err := a.Connect(ctx, false, nil); err != nil {
-				return err
-			}
-
-			bytes, err := a.WA().DownloadMediaToFile(ctx, info.DirectPath, info.FileEncSHA256, info.FileSHA256, info.MediaKey, info.FileLength, info.MediaType, "", target)
-			if err != nil {
-				return err
-			}
-			now := time.Now().UTC()
-			_ = a.DB().MarkMediaDownloaded(info.ChatJID, info.MsgID, target, now)
 
 			resp := map[string]any{
-				"chat":          info.ChatJID,
-				"id":            info.MsgID,
-				"path":          target,
-				"bytes":         bytes,
-				"media_type":    info.MediaType,
-				"mime_type":     info.MimeType,
-				"downloaded":    true,
-				"downloaded_at": now.Format(time.RFC3339Nano),
+				"chat":          res.Chat,
+				"id":            res.ID,
+				"path":          res.Path,
+				"bytes":         res.Bytes,
+				"media_type":    res.MediaType,
+				"mime_type":     res.MimeType,
+				"downloaded":    res.Downloaded,
+				"downloaded_at": res.DownloadedAt,
 			}
 			if flags.asJSON {
 				return out.WriteJSON(os.Stdout, resp)
 			}
-			fmt.Fprintf(os.Stdout, "%s (%d bytes)\n", target, bytes)
+			fmt.Fprintf(os.Stdout, "%s (%d bytes)\n", res.Path, res.Bytes)
 			return nil
 		},
 	}
